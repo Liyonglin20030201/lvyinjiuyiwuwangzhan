@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { orderService, generateOrderNo } from '../services/api';
+import React, { useState, useEffect } from 'react';
+import { orderService, boxService, generateOrderNo, getCurrentTimestamp } from '../services/api';
 
 const OrderPage = () => {
   const [formData, setFormData] = useState({
@@ -7,10 +7,32 @@ const OrderPage = () => {
     bags: '',
     pickupTime: '',
     userId: 'user123',
+    boxId: '',
   });
+  const [boxes, setBoxes] = useState([]);
+  const [loadingBoxes, setLoadingBoxes] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetchBoxes();
+  }, []);
+
+  const fetchBoxes = async () => {
+    try {
+      setLoadingBoxes(true);
+      const response = await boxService.getAll();
+      setBoxes(response.data);
+      if (response.data.length > 0) {
+        setFormData((prev) => ({ ...prev, boxId: response.data[0].id.toString() }));
+      }
+    } catch (err) {
+      console.error('Error fetching boxes:', err);
+    } finally {
+      setLoadingBoxes(false);
+    }
+  };
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -25,7 +47,7 @@ const OrderPage = () => {
     setError('');
     setSuccess(null);
 
-    if (!formData.weight || !formData.bags || !formData.pickupTime) {
+    if (!formData.weight || !formData.bags || !formData.pickupTime || !formData.boxId) {
       setError('请填写所有必填项');
       return;
     }
@@ -46,10 +68,12 @@ const OrderPage = () => {
       const order = {
         orderNo,
         userId: formData.userId,
+        boxId: parseInt(formData.boxId),
         weight: parseFloat(formData.weight),
         bags: parseInt(formData.bags),
         pickupTime: formData.pickupTime,
         status: '待取件',
+        statusUpdatedAt: getCurrentTimestamp(),
       };
 
       await orderService.create(order);
@@ -59,6 +83,7 @@ const OrderPage = () => {
         bags: '',
         pickupTime: '',
         userId: 'user123',
+        boxId: boxes.length > 0 ? boxes[0].id.toString() : '',
       });
     } catch (err) {
       console.error('Error submitting order:', err);
@@ -183,6 +208,7 @@ const OrderPage = () => {
                 transition: 'border-color 0.2s, box-shadow 0.2s',
                 backgroundColor: '#f8f9fa',
                 color: '#666',
+                boxSizing: 'border-box',
               }}
               placeholder="请输入您的用户ID"
               onFocus={(e) => {
@@ -196,6 +222,61 @@ const OrderPage = () => {
             />
             <p style={{ fontSize: '12px', color: '#999', marginTop: '6px', marginBottom: 0 }}>
               用于查询您的历史预约记录
+            </p>
+          </div>
+
+          <div style={{ marginBottom: '24px' }}>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '14px',
+                fontWeight: '600',
+                color: '#333',
+                marginBottom: '8px',
+              }}
+            >
+              🗑️ 选择回收箱<span style={{ color: '#e74c3c' }}>*</span>
+            </label>
+            <select
+              name="boxId"
+              value={formData.boxId}
+              onChange={handleInputChange}
+              disabled={loadingBoxes}
+              style={{
+                width: '100%',
+                padding: '12px 16px',
+                fontSize: '15px',
+                border: '1px solid #ddd',
+                borderRadius: '8px',
+                outline: 'none',
+                transition: 'border-color 0.2s, box-shadow 0.2s',
+                backgroundColor: 'white',
+                cursor: loadingBoxes ? 'not-allowed' : 'pointer',
+                boxSizing: 'border-box',
+              }}
+              onFocus={(e) => {
+                e.target.style.borderColor = '#27ae60';
+                e.target.style.boxShadow = '0 0 0 3px rgba(39, 174, 96, 0.1)';
+              }}
+              onBlur={(e) => {
+                e.target.style.borderColor = '#ddd';
+                e.target.style.boxShadow = 'none';
+              }}
+            >
+              {loadingBoxes ? (
+                <option value="">加载中...</option>
+              ) : boxes.length === 0 ? (
+                <option value="">暂无回收箱</option>
+              ) : (
+                boxes.map((box) => (
+                  <option key={box.id} value={box.id}>
+                    #{box.id} - {box.address}
+                  </option>
+                ))
+              )}
+            </select>
+            <p style={{ fontSize: '12px', color: '#999', marginTop: '6px', marginBottom: 0 }}>
+              选择您附近的回收箱
             </p>
           </div>
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { formatDateTime } from '../services/api';
 
 const OrderCard = ({ order, onStatusChange, isAdmin = false }) => {
   const getStatusColor = () => {
@@ -77,8 +78,8 @@ const OrderCard = ({ order, onStatusChange, isAdmin = false }) => {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-          gap: '16px',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+          gap: '12px',
         }}
       >
         <div>
@@ -99,13 +100,27 @@ const OrderCard = ({ order, onStatusChange, isAdmin = false }) => {
             🕐 {order.pickupTime}
           </p>
         </div>
+        <div>
+          <p style={{ fontSize: '12px', color: '#999', margin: '0 0 4px 0' }}>状态更新时间</p>
+          <p style={{ fontSize: '13px', color: '#666', margin: 0, fontWeight: '500' }}>
+            📅 {formatDateTime(order.statusUpdatedAt)}
+          </p>
+        </div>
         {isAdmin && (
-          <div>
-            <p style={{ fontSize: '12px', color: '#999', margin: '0 0 4px 0' }}>用户ID</p>
-            <p style={{ fontSize: '15px', color: '#333', margin: 0, fontWeight: '500' }}>
-              👤 {order.userId}
-            </p>
-          </div>
+          <>
+            <div>
+              <p style={{ fontSize: '12px', color: '#999', margin: '0 0 4px 0' }}>用户ID</p>
+              <p style={{ fontSize: '15px', color: '#333', margin: 0, fontWeight: '500' }}>
+                👤 {order.userId}
+              </p>
+            </div>
+            <div>
+              <p style={{ fontSize: '12px', color: '#999', margin: '0 0 4px 0' }}>关联回收箱</p>
+              <p style={{ fontSize: '15px', color: '#333', margin: 0, fontWeight: '500' }}>
+                🗑️ #{order.boxId || '-'}
+              </p>
+            </div>
+          </>
         )}
       </div>
     </div>

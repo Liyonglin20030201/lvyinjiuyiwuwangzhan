@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { orderService, boxService } from '../services/api';
+import { orderService, boxService, calculateFillPercentage, MAX_BOX_CAPACITY_KG, ORDER_STATUSES } from '../services/api';
 import OrderCard from '../components/OrderCard';
 import ProgressBar from '../components/ProgressBar';
 
@@ -13,8 +13,6 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
   const [saving, setSaving] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [editingBoxId, setEditingBoxId] = useState(null);
-  const [editPercentage, setEditPercentage] = useState('');
 
   useEffect(() => {
     if (!isLoggedIn) {
@@ -42,61 +40,63 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
     }
   };
 
+  const calculateBoxFillPercentage = (boxId) => {
+    const relatedOrders = orders.filter(
+      (order) =>
+        order.boxId === boxId &&
+        (order.status === ORDER_STATUSES.PENDING || order.status === ORDER_STATUSES.PICKED)
+    );
+    const totalWeight = relatedOrders.reduce((sum, order) => sum + (order.weight || 0), 0);
+    return calculateFillPercentage(totalWeight, MAX_BOX_CAPACITY_KG);
+  };
+
+  const updateBoxFillPercentage = async (boxId) => {
+    const newPercentage = calculateBoxFillPercentage(boxId);
+    try {
+      await boxService.update(boxId, { fillPercentage: newPercentage });
+      setBoxes((prev) =>
+        prev.map((box) =>
+          box.id === boxId ? { ...box, fillPercentage: newPercentage } : box
+        )
+      );
+      return newPercentage;
+    } catch (err) {
+      console.error('Error updating box percentage:', err);
+      throw err;
+    }
+  };
+
   const handleOrderStatusChange = async (orderId, newStatus) => {
     try {
       setSaving(orderId);
       setError('');
       setSuccess('');
+
+      const order = orders.find((o) => o.id === orderId);
+      if (!order) {
+        throw new Error('订单不存在');
+      }
+
       await orderService.updateStatus(orderId, newStatus);
+
       setOrders((prev) =>
-        prev.map((order) =>
-          order.id === orderId ? { ...order, status: newStatus } : order
-        )
+        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
       );
-      setSuccess('订单状态更新成功');
-      setTimeout(() => setSuccess(''), 3000);
+
+      if (order.boxId && (newStatus === ORDER_STATUSES.PICKED || newStatus === ORDER_STATUSES.COMPLETED)) {
+        const newPercentage = await updateBoxFillPercentage(order.boxId);
+        setSuccess(`订单状态更新成功，回收箱 #${order.boxId} 满溢度已更新为 ${newPercentage}%`);
+      } else if (order.boxId) {
+        const newPercentage = await updateBoxFillPercentage(order.boxId);
+        setSuccess(`订单状态更新成功，回收箱 #${order.boxId} 满溢度已重新计算为 ${newPercentage}%`);
+      } else {
+        setSuccess('订单状态更新成功');
+      }
+
+      setTimeout(() => setSuccess(''), 5000);
     } catch (err) {
       console.error('Error updating order status:', err);
       setError('更新订单状态失败，请稍后重试');
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  const handleStartEditBox = (box) => {
-    setEditingBoxId(box.id);
-    setEditPercentage(box.fillPercentage.toString());
-  };
-
-  const handleCancelEditBox = () => {
-    setEditingBoxId(null);
-    setEditPercentage('');
-  };
-
-  const handleSaveBoxPercentage = async (boxId) => {
-    const percentage = parseInt(editPercentage);
-    if (isNaN(percentage) || percentage < 0 || percentage > 100) {
-      setError('请输入0-100之间的有效数值');
-      return;
-    }
-
-    try {
-      setSaving(boxId);
-      setError('');
-      setSuccess('');
-      await boxService.update(boxId, { fillPercentage: percentage });
-      setBoxes((prev) =>
-        prev.map((box) =>
-          box.id === boxId ? { ...box, fillPercentage: percentage } : box
-        )
-      );
-      setEditingBoxId(null);
-      setEditPercentage('');
-      setSuccess('回收箱满溢度更新成功');
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      console.error('Error updating box percentage:', err);
-      setError('更新回收箱满溢度失败，请稍后重试');
     } finally {
       setSaving(null);
     }
@@ -109,9 +109,9 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
 
   const getStats = () => {
     const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) => o.status === '待取件').length;
-    const pickedOrders = orders.filter((o) => o.status === '已取件').length;
-    const completedOrders = orders.filter((o) => o.status === '已完成').length;
+    const pendingOrders = orders.filter((o) => o.status === ORDER_STATUSES.PENDING).length;
+    const pickedOrders = orders.filter((o) => o.status === ORDER_STATUSES.PICKED).length;
+    const completedOrders = orders.filter((o) => o.status === ORDER_STATUSES.COMPLETED).length;
     const totalBoxes = boxes.length;
     const fullBoxes = boxes.filter((b) => b.fillPercentage >= 80).length;
     return {
@@ -122,6 +122,17 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
       totalBoxes,
       fullBoxes,
     };
+  };
+
+  const getBoxRelatedOrdersInfo = (boxId) => {
+    const relatedOrders = orders.filter(
+      (order) =>
+        order.boxId === boxId &&
+        (order.status === ORDER_STATUSES.PENDING || order.status === ORDER_STATUSES.PICKED)
+    );
+    const totalWeight = relatedOrders.reduce((sum, order) => sum + (order.weight || 0), 0);
+    const totalBags = relatedOrders.reduce((sum, order) => sum + (order.bags || 0), 0);
+    return { totalWeight, totalBags, orderCount: relatedOrders.length };
   };
 
   const stats = getStats();
@@ -442,9 +453,12 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
 
         {activeTab === 'boxes' && (
           <div>
-            <h3 style={{ fontSize: '18px', color: '#2c3e50', margin: '0 0 16px 0' }}>
+            <h3 style={{ fontSize: '18px', color: '#2c3e50', margin: '0 0 8px 0' }}>
               全部回收箱
             </h3>
+            <p style={{ fontSize: '13px', color: '#999', margin: '0 0 16px 0' }}>
+              💡 满溢百分比自动计算：根据关联的"待取件"和"已取件"订单的总重量（每箱最大容量 {MAX_BOX_CAPACITY_KG} 公斤）
+            </p>
             <div
               style={{
                 display: 'grid',
@@ -452,96 +466,106 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
                 gap: '16px',
               }}
             >
-              {boxes.map((box) => (
-                <div
-                  key={box.id}
-                  style={{
-                    backgroundColor: 'white',
-                    borderRadius: '12px',
-                    padding: '20px',
-                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)',
-                    border: '1px solid #e8e8e8',
-                    position: 'relative',
-                  }}
-                >
-                  {saving === box.id && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        backgroundColor: 'rgba(255, 255, 255, 0.8)',
-                        borderRadius: '12px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        zIndex: 10,
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: '24px',
-                          height: '24px',
-                          border: '3px solid #e0e0e0',
-                          borderTopColor: '#27ae60',
-                          borderRadius: '50%',
-                          animation: 'spin 1s linear infinite',
-                        }}
-                      />
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <div
-                        style={{
-                          width: '32px',
-                          height: '32px',
-                          backgroundColor: '#27ae60',
-                          borderRadius: '50%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: 'white',
-                          fontWeight: 'bold',
-                          fontSize: '14px',
-                        }}
-                      >
-                        {box.id}
-                      </div>
-                      <span style={{ fontSize: '14px', color: '#666' }}>回收箱</span>
-                    </div>
-                    {editingBoxId !== box.id ? (
-                      <button
-                        onClick={() => handleStartEditBox(box)}
-                        style={{
-                          padding: '6px 12px',
-                          fontSize: '12px',
-                          color: '#27ae60',
-                          backgroundColor: 'rgba(39, 174, 96, 0.1)',
-                          border: 'none',
-                          borderRadius: '6px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        ✏️ 编辑
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <p
+              {boxes.map((box) => {
+                const boxInfo = getBoxRelatedOrdersInfo(box.id);
+                return (
+                  <div
+                    key={box.id}
                     style={{
-                      fontSize: '14px',
-                      color: '#333',
-                      lineHeight: '1.6',
-                      marginBottom: '16px',
+                      backgroundColor: 'white',
+                      borderRadius: '12px',
+                      padding: '20px',
+                      boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)',
+                      border: '1px solid #e8e8e8',
                     }}
                   >
-                    📍 {box.address}
-                  </p>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div
+                          style={{
+                            width: '32px',
+                            height: '32px',
+                            backgroundColor: '#27ae60',
+                            borderRadius: '50%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: 'white',
+                            fontWeight: 'bold',
+                            fontSize: '14px',
+                          }}
+                        >
+                          {box.id}
+                        </div>
+                        <span style={{ fontSize: '14px', color: '#666' }}>回收箱</span>
+                      </div>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          padding: '4px 10px',
+                          borderRadius: '10px',
+                          backgroundColor: 'rgba(39, 174, 96, 0.1)',
+                          color: '#27ae60',
+                          fontWeight: '600',
+                        }}
+                      >
+                        📊 自动计算
+                      </span>
+                    </div>
 
-                  {editingBoxId !== box.id ? (
+                    <p
+                      style={{
+                        fontSize: '14px',
+                        color: '#333',
+                        lineHeight: '1.6',
+                        marginBottom: '16px',
+                      }}
+                    >
+                      📍 {box.address}
+                    </p>
+
+                    <div
+                      style={{
+                        backgroundColor: '#f8f9fa',
+                        borderRadius: '8px',
+                        padding: '12px',
+                        marginBottom: '12px',
+                      }}
+                    >
+                      <p style={{ fontSize: '12px', color: '#666', margin: '0 0 8px 0', fontWeight: '600' }}>
+                        📈 关联订单统计（待取件/已取件）
+                      </p>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(3, 1fr)',
+                          gap: '8px',
+                        }}
+                      >
+                        <div style={{ textAlign: 'center' }}>
+                          <p style={{ fontSize: '18px', fontWeight: 'bold', color: '#27ae60', margin: '0 0 2px 0' }}>
+                            {boxInfo.orderCount}
+                          </p>
+                          <p style={{ fontSize: '11px', color: '#999', margin: 0 }}>订单数</p>
+                        </div>
+                        <div style={{ textAlign: 'center' }}>
+                          <p style={{ fontSize: '18px', fontWeight: 'bold', color: '#3498db', margin: '0 0 2px 0' }}>
+                            {boxInfo.totalWeight}
+                          </p>
+                          <p style={{ fontSize: '11px', color: '#999', margin: 0 }}>总重量(kg)</p>
+                        </div>
+                        <div style={{ textAlign: 'center' }}>
+                          <p style={{ fontSize: '18px', fontWeight: 'bold', color: '#f39c12', margin: '0 0 2px 0' }}>
+                            {boxInfo.totalBags}
+                          </p>
+                          <p style={{ fontSize: '11px', color: '#999', margin: 0 }}>总袋数</p>
+                        </div>
+                      </div>
+                      <p style={{ fontSize: '11px', color: '#999', margin: '8px 0 0 0', textAlign: 'center' }}>
+                        最大容量: {MAX_BOX_CAPACITY_KG} 公斤
+                      </p>
+                    </div>
+
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
                         <span style={{ fontSize: '13px', color: '#666' }}>满溢程度</span>
@@ -557,68 +581,9 @@ const AdminDashboardPage = ({ isLoggedIn, onLogout }) => {
                       </div>
                       <ProgressBar percentage={box.fillPercentage} />
                     </div>
-                  ) : (
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                        <span style={{ fontSize: '13px', color: '#666' }}>调整满溢程度</span>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button
-                            onClick={handleCancelEditBox}
-                            style={{
-                              padding: '4px 12px',
-                              fontSize: '12px',
-                              color: '#666',
-                              backgroundColor: '#f0f0f0',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            取消
-                          </button>
-                          <button
-                            onClick={() => handleSaveBoxPercentage(box.id)}
-                            style={{
-                              padding: '4px 12px',
-                              fontSize: '12px',
-                              color: 'white',
-                              backgroundColor: '#27ae60',
-                              border: 'none',
-                              borderRadius: '4px',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            保存
-                          </button>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          value={editPercentage}
-                          onChange={(e) => setEditPercentage(e.target.value)}
-                          style={{
-                            flex: 1,
-                            padding: '10px 12px',
-                            fontSize: '14px',
-                            border: '1px solid #ddd',
-                            borderRadius: '8px',
-                            outline: 'none',
-                          }}
-                        />
-                        <span style={{ fontSize: '16px', fontWeight: 'bold', color: '#27ae60' }}>
-                          %
-                        </span>
-                      </div>
-                      <div style={{ marginTop: '8px' }}>
-                        <ProgressBar percentage={parseInt(editPercentage) || 0} />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
